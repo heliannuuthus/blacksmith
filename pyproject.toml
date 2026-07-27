@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Monorepo for Python projects"
 requires-python = ">=3.12"
 dependencies = [
+    "beadloom",
     "howtocook",
     "raster-recast",
 ]
@@ -19,6 +20,7 @@ dev = [
 members = ["apps/*", "packages/*"]
 
 [tool.uv.sources]
+beadloom = { workspace = true }
 gh = { workspace = true }
 howtocook = { workspace = true }
 raster-recast = { workspace = true }
