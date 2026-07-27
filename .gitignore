@@ -24,6 +24,7 @@ wheels/
 .venv/
 venv/
 ENV/
+node_modules/
 
 # uv
 .uv/
@@ -73,6 +74,7 @@ datasets/**/*.json
 # Rust
 target/
 Cargo.lock
+!apps/beadloom/desktop/src-tauri/Cargo.lock
 
 # Sync manifests
 .sync-manifest.json
