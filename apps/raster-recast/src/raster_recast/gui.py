@@ -32,6 +32,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFileDialog,
     QFrame,
     QGraphicsPixmapItem,
@@ -54,7 +55,10 @@ from PySide6.QtWidgets import (
 )
 
 from raster_recast.ai_backend import (
+    DEFAULT_INFERENCE_PROFILE,
+    INFERENCE_PROFILES,
     MODEL_PROFILE,
+    AIBackendCancelled,
     FluxTextBackend,
     ai_environment_status,
 )
@@ -143,7 +147,7 @@ QFrame#canvasCard {
     border: 1px solid #dedee3;
     border-radius: 18px;
 }
-QLineEdit, QSpinBox {
+QComboBox, QLineEdit, QSpinBox {
     background: #f2f2f7;
     border: 1px solid transparent;
     border-radius: 10px;
@@ -151,10 +155,10 @@ QLineEdit, QSpinBox {
     padding: 0 11px;
     selection-background-color: #007aff;
 }
-QLineEdit:hover, QSpinBox:hover {
+QComboBox:hover, QLineEdit:hover, QSpinBox:hover {
     background: #ededf2;
 }
-QLineEdit:focus, QSpinBox:focus {
+QComboBox:focus, QLineEdit:focus, QSpinBox:focus {
     background: #ffffff;
     border: 1px solid #007aff;
 }
@@ -461,6 +465,7 @@ class ImageCanvas(QGraphicsView):
 
 
 class RasterRecastWindow(QMainWindow):
+    ai_cancelled = Signal(object)
     ai_completed = Signal(object)
     ai_failed = Signal(object)
     ai_progress = Signal(object)
@@ -480,10 +485,13 @@ class RasterRecastWindow(QMainWindow):
         self.ai_worker_deadline = 0.0
         self.ai_worker_stopping: subprocess.Popen[bytes] | None = None
         self.ai_worker_stop_deadline = 0.0
+        self.ai_cancel_deadline = 0.0
         self.closing = False
         self.ai_locked_controls: list[QWidget] = []
         self.ai_job_generation = 0
         self.ai_pending_previous: tuple[int, Image.Image] | None = None
+        self.ai_cancelling_job_id: int | None = None
+        self.ai_current_future: Future[Image.Image] | None = None
 
         self.setWindowTitle("RasterRecast · 图片文字替换")
         self.setWindowIcon(create_app_icon())
@@ -492,6 +500,7 @@ class RasterRecastWindow(QMainWindow):
         self.setAcceptDrops(True)
         self._build_ui()
         self._install_shortcuts()
+        self.ai_cancelled.connect(self._ai_cancelled)
         self.ai_completed.connect(self._ai_completed)
         self.ai_failed.connect(self._ai_failed)
         self.ai_progress.connect(self._ai_progress)
@@ -652,6 +661,22 @@ class RasterRecastWindow(QMainWindow):
         context_hint = QLabel("扩大模型观察范围；复杂纹理可适当提高。")
         context_hint.setProperty("role", "muted")
         layout.addWidget(context_hint)
+
+        profile_row = QHBoxLayout()
+        profile_row.setSpacing(8)
+        profile_row.addWidget(self._field_label("性能档位"))
+        profile_row.addStretch()
+        self.profile_combo = QComboBox()
+        for profile in INFERENCE_PROFILES:
+            self.profile_combo.addItem(f"{profile.label} · {profile.steps} 步", profile.key)
+        default_index = self.profile_combo.findData(DEFAULT_INFERENCE_PROFILE)
+        self.profile_combo.setCurrentIndex(max(0, default_index))
+        self.profile_combo.setFixedWidth(150)
+        profile_row.addWidget(self.profile_combo)
+        layout.addLayout(profile_row)
+        profile_hint = QLabel("快速档减少约 29% 扩散步骤；质量档保留完整细节。")
+        profile_hint.setProperty("role", "muted")
+        layout.addWidget(profile_hint)
 
         self.ai_progress_bar = QProgressBar()
         self.ai_progress_bar.setRange(0, 0)
@@ -909,6 +934,7 @@ class RasterRecastWindow(QMainWindow):
         selection = self.selected_box
         replacement = self.replacement_input.text()
         context = self.context_spin.value()
+        profile = str(self.profile_combo.currentData())
         self.ai_job_generation += 1
         job_id = self.ai_job_generation
         self.ai_pending_previous = (job_id, previous)
@@ -921,13 +947,17 @@ class RasterRecastWindow(QMainWindow):
             selection,
             replacement,
             context=context,
+            profile=profile,
             progress=lambda message: self.ai_progress.emit((job_id, message)),
         )
+        self.ai_current_future = future
         future.add_done_callback(lambda completed: self._emit_ai_future(job_id, completed))
 
     def _emit_ai_future(self, job_id: int, future: Future[Image.Image]) -> None:
         try:
             result = future.result()
+        except AIBackendCancelled:
+            self.ai_cancelled.emit(job_id)
         except Exception as exc:  # Qt displays this user-facing error on the main thread.
             self.ai_failed.emit((job_id, str(exc)))
         else:
@@ -938,8 +968,16 @@ class RasterRecastWindow(QMainWindow):
         if job_id == self.ai_job_generation:
             self._set_ai_busy(str(message))
 
+    def _ai_cancelled(self, payload: object) -> None:
+        job_id = cast(int, payload)
+        if job_id == self.ai_cancelling_job_id:
+            self._finish_cancelled_worker(restart=False)
+
     def _ai_completed(self, payload: object) -> None:
         job_id, updated = cast(tuple[int, Image.Image], payload)
+        if job_id == self.ai_cancelling_job_id:
+            self._finish_cancelled_worker(restart=False)
+            return
         if job_id != self.ai_job_generation or self.ai_pending_previous is None:
             return
         pending_id, previous = self.ai_pending_previous
@@ -950,6 +988,9 @@ class RasterRecastWindow(QMainWindow):
 
     def _ai_failed(self, payload: object) -> None:
         job_id, message = cast(tuple[int, str], payload)
+        if job_id == self.ai_cancelling_job_id:
+            self._finish_cancelled_worker(restart=False)
+            return
         if job_id != self.ai_job_generation:
             return
         self._finish_ai_job()
@@ -958,6 +999,7 @@ class RasterRecastWindow(QMainWindow):
 
     def _finish_ai_job(self) -> None:
         self.ai_pending_previous = None
+        self.ai_current_future = None
         self._set_edit_controls_enabled(True)
         self.ai_progress_bar.hide()
         self._set_apply_button("开始 AI 替换", role="primary", enabled=self.ai_worker_ready)
@@ -972,6 +1014,7 @@ class RasterRecastWindow(QMainWindow):
     def _set_edit_controls_enabled(self, enabled: bool) -> None:
         self.replacement_input.setEnabled(enabled)
         self.context_spin.setEnabled(enabled)
+        self.profile_combo.setEnabled(enabled)
         for control in self.ai_locked_controls:
             control.setEnabled(enabled)
         self.canvas.selection_enabled = enabled
@@ -990,21 +1033,37 @@ class RasterRecastWindow(QMainWindow):
         self.status_badge.style().polish(self.status_badge)
 
     def cancel_ai_replacement(self) -> None:
-        """Invalidate the current edit and terminate inference to release GPU memory."""
+        """Cancel after the current diffusion step while retaining the loaded model."""
         if self.ai_pending_previous is None:
             return
+        job_id, _previous = self.ai_pending_previous
+        self.ai_cancelling_job_id = job_id
         self.ai_job_generation += 1
         self.ai_pending_previous = None
+        self._set_ai_busy("正在安全停止当前扩散步骤…", cancellable=False)
+        self._set_apply_button("正在取消…", role="danger", enabled=False)
+        self.ai_cancel_deadline = time.monotonic() + 15
+        self.ai_backend.cancel_current()
+        QTimer.singleShot(100, self._poll_ai_cancellation)
+
+    def _poll_ai_cancellation(self) -> None:
+        if self.ai_cancelling_job_id is None or self.closing:
+            return
+        future = self.ai_current_future
+        if future is None or future.done():
+            self._finish_cancelled_worker(restart=False)
+            return
+        self.ai_backend.cancel_current()
+        if time.monotonic() < self.ai_cancel_deadline:
+            QTimer.singleShot(100, self._poll_ai_cancellation)
+            return
+
         self.ai_worker_ready = False
         self.ai_worker_starting = False
-        self._set_edit_controls_enabled(True)
-        self._set_ai_busy("正在取消并释放显存…", cancellable=False)
-        self._set_apply_button("正在取消…", role="danger", enabled=False)
-
         process = self.ai_worker_process
         self.ai_worker_process = None
         if process is None or process.poll() is not None:
-            self._finish_cancelled_worker()
+            self._finish_cancelled_worker(restart=True)
             return
         process.terminate()
         self.ai_worker_stopping = process
@@ -1014,7 +1073,7 @@ class RasterRecastWindow(QMainWindow):
     def _poll_cancelled_worker(self) -> None:
         process = self.ai_worker_stopping
         if process is None:
-            self._finish_cancelled_worker()
+            self._finish_cancelled_worker(restart=True)
             return
         if process.poll() is None and time.monotonic() < self.ai_worker_stop_deadline:
             QTimer.singleShot(100, self._poll_cancelled_worker)
@@ -1022,14 +1081,24 @@ class RasterRecastWindow(QMainWindow):
         if process.poll() is None:
             process.kill()
         self.ai_worker_stopping = None
-        self._finish_cancelled_worker()
+        self._finish_cancelled_worker(restart=True)
 
-    def _finish_cancelled_worker(self) -> None:
-        self.ai_socket_path.unlink(missing_ok=True)
+    def _finish_cancelled_worker(self, *, restart: bool) -> None:
+        if self.ai_cancelling_job_id is None:
+            return
+        self.ai_cancelling_job_id = None
+        self.ai_current_future = None
+        self._set_edit_controls_enabled(True)
         self.ai_progress_bar.hide()
-        self._set_status("已取消处理，原图未发生变化", ready=False)
-        self._set_apply_button("正在恢复 AI 引擎…", role="primary", enabled=False)
-        QTimer.singleShot(150, self._ensure_ai_worker)
+        if restart:
+            self.ai_socket_path.unlink(missing_ok=True)
+            self._set_status("已强制取消处理，正在恢复 AI 引擎", ready=False)
+            self._set_apply_button("正在恢复 AI 引擎…", role="primary", enabled=False)
+            QTimer.singleShot(150, self._ensure_ai_worker)
+            return
+        self.ai_worker_ready = True
+        self._set_status("已安全取消处理，模型保持就绪", ready=True)
+        self._set_apply_button("开始 AI 替换", role="primary", enabled=True)
 
     def _commit_edit(self, previous: Image.Image, updated: Image.Image) -> None:
         self.history.append(previous)

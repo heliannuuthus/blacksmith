@@ -1,8 +1,11 @@
+from concurrent.futures import Future
+
 import pytest
 from PIL import Image
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QGraphicsView
+from raster_recast.ai_backend import AIBackendCancelled
 from raster_recast.gui import ImageCanvas, RasterRecastWindow
 
 
@@ -69,40 +72,29 @@ def test_space_toggles_hand_pan_mode(app: QApplication) -> None:
     assert canvas.cursor().shape() == Qt.CursorShape.CrossCursor
 
 
-def test_cancel_ai_replacement_invalidates_job_and_stops_worker(app: QApplication) -> None:
-    class FakeProcess:
-        def __init__(self) -> None:
-            self.returncode: int | None = None
-            self.terminated = False
-
-        def poll(self) -> int | None:
-            return self.returncode
-
-        def terminate(self) -> None:
-            self.terminated = True
-            self.returncode = -15
-
-        def kill(self) -> None:
-            self.returncode = -9
-
+def test_cancel_ai_replacement_keeps_worker_and_model_ready(app: QApplication) -> None:
     window = RasterRecastWindow()
-    process = FakeProcess()
+    future: Future[Image.Image] = Future()
     window.ai_job_generation = 4
     window.ai_pending_previous = (4, Image.new("RGB", (20, 20)))
-    window.ai_worker_process = process  # type: ignore[assignment]
+    window.ai_current_future = future
+    window.ai_worker_ready = True
 
     window.cancel_ai_replacement()
 
-    assert process.terminated
     assert window.ai_job_generation == 5
     assert window.ai_pending_previous is None
+    assert window.ai_cancelling_job_id == 4
     assert window.apply_button.text() == "正在取消…"
     assert window.apply_button.property("role") == "danger"
 
+    future.set_exception(AIBackendCancelled())
+    window._emit_ai_future(4, future)
+
+    assert window.ai_cancelling_job_id is None
+    assert window.ai_worker_ready
+    assert window.apply_button.text() == "开始 AI 替换"
+    assert window.status_label.text() == "已安全取消处理，模型保持就绪"
+
     window.closing = True
-    window._poll_cancelled_worker()
-    assert window.ai_worker_stopping is None
-    assert not window.ai_progress_bar.isVisible()
-    assert window.status_label.text() == "已取消处理，原图未发生变化"
-    window.ai_worker_process = None
     window.close()
