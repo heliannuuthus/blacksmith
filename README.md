@@ -8,7 +8,8 @@ Python monorepo，使用 [uv](https://docs.astral.sh/uv/) 管理。
 blacksmith/
 ├── apps/                      # Python 应用
 │   ├── howtocook/            # HowToCook 数据抓取工具
-│   └── raster-recast/        # 本机图片文字精修工具
+│   ├── raster-recast/        # 本机图片文字精修工具
+│   └── beadloom/             # 照片转拼豆图纸桌面工作台
 ├── clis/                      # Rust CLI 工具
 │   └── hostctl/              # Hosts 文件管理工具（TUI）
 ├── packages/                  # 共享 Python 库
@@ -33,6 +34,9 @@ uv run howtocook --help
 uv run howtocook categories
 uv run howtocook dishes -o dishes.json
 
+# 打开照片转拼豆桌面工作台
+uv run beadloom
+
 # 启用日志（调试模式）
 uv run howtocook -v categories      # INFO 级别
 uv run howtocook -vv categories     # DEBUG 级别
@@ -49,6 +53,18 @@ uv run raster-recast
 ```
 
 详细参数见 [`apps/raster-recast/README.md`](apps/raster-recast/README.md)。
+
+### Beadloom（豆织）
+
+Qt 6 照片转拼豆工作台，支持像素尺寸换算、成品物理宽高、主体分离、颜色精简、SQLite
+导出历史、品牌色板和整套制作文件导出。
+
+```bash
+uv run beadloom
+uv run beadloom photo.jpg
+```
+
+详细用法见 [`apps/beadloom/README.md`](apps/beadloom/README.md)。
 
 ### howtocook
 
