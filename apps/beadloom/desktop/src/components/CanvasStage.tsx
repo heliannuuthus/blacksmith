@@ -1,25 +1,29 @@
 import { Button } from "@heliannuuthus/ui/button";
-import { Grid3X3, Image as ImageIcon, Maximize2, Minus, Plus, ScanLine } from "lucide-react";
+import { Grid3X3, Image as ImageIcon, Maximize2, Minus, Play, Plus, ScanLine } from "lucide-react";
 import type { PreviewResult, ViewMode } from "../types";
 
 interface CanvasStageProps {
   busy: boolean;
+  pending: boolean;
   preview?: PreviewResult;
   sourcePreview?: string;
   view: ViewMode;
   zoom: number;
   onOpen: () => void;
+  onProcess: () => void;
   onViewChange: (view: ViewMode) => void;
   onZoomChange: (zoom: number) => void;
 }
 
 export function CanvasStage({
   busy,
+  pending,
   preview,
   sourcePreview,
   view,
   zoom,
   onOpen,
+  onProcess,
   onViewChange,
   onZoomChange,
 }: CanvasStageProps) {
@@ -62,6 +66,15 @@ export function CanvasStage({
               className={view === "original" ? "source-art" : "pixel-art"}
             />
           </div>
+        ) : sourcePreview ? (
+          <div className="pending-canvas">
+            <span className="empty-mark"><ScanLine aria-hidden /></span>
+            <strong>配置完成后再开始处理</strong>
+            <span>调整尺寸、颜色和图像选项不会自动占用算力。</span>
+            <Button disabled={busy} onClick={onProcess}>
+              <Play data-icon="inline-start" /> 开始处理
+            </Button>
+          </div>
         ) : (
           <button className="empty-canvas" onClick={onOpen} type="button">
             <span className="empty-mark"><ImageIcon aria-hidden /></span>
@@ -69,11 +82,22 @@ export function CanvasStage({
             <span>生成第一张准确到颗的拼豆图纸</span>
           </button>
         )}
+        {pending && preview && !busy && (
+          <div className="pending-config-overlay" role="status">
+            <span>
+              <strong>配置尚未应用</strong>
+              <small>当前画布仍是上一次处理结果</small>
+            </span>
+            <Button size="sm" onClick={onProcess}>
+              <Play data-icon="inline-start" /> 开始处理
+            </Button>
+          </div>
+        )}
         {busy && (
           <div className="processing-overlay" role="status">
             <span className="processing-bar" />
             <strong>正在重织像素…</strong>
-            <small>尺寸与颜色会实时同步</small>
+            <small>本次配置正通过 Tauri IPC 交给本地图像引擎</small>
           </div>
         )}
       </div>
