@@ -1,0 +1,50 @@
+services:
+  kiro-gateway:
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: kiro-gateway:local
+    container_name: kiro-gateway-local
+    init: true
+    user: "${LOCAL_UID:-501}:${LOCAL_GID:-20}"
+    ports:
+      - "127.0.0.1:${KIRO_GATEWAY_PORT:-18080}:8080"
+    environment:
+      SERVER_HOST: "0.0.0.0"
+      SERVER_PORT: "8080"
+      GATEWAY_CONFIG_DIR: "/config"
+      KIRO_IDENTITY_PROVIDER: "${KIRO_IDENTITY_PROVIDER:-}"
+      KIRO_REGION: "${KIRO_REGION:-us-east-1}"
+      KIRO_API_REGION: "${KIRO_API_REGION:-us-east-1}"
+      PROFILE_ARN: "${PROFILE_ARN:-}"
+      REQUIRE_VMESS: "false"
+      LOG_LEVEL: "INFO"
+      CLOUDFLARE_API_TOKEN: "${CLOUDFLARE_API_TOKEN:-}"
+      CLOUDFLARE_ACCOUNT_ID: "${CLOUDFLARE_ACCOUNT_ID:-}"
+      CLOUDFLARE_TUNNEL_ID: "${CLOUDFLARE_TUNNEL_ID:-}"
+      CLOUDFLARE_TUNNEL_NAME: "${CLOUDFLARE_TUNNEL_NAME:-kiro-gateway}"
+      CLOUDFLARE_HOSTNAME: "${CLOUDFLARE_HOSTNAME:-}"
+      CLOUDFLARE_ZONE_ID: "${CLOUDFLARE_ZONE_ID:-}"
+      CLOUDFLARE_ZONE_NAME: "${CLOUDFLARE_ZONE_NAME:-}"
+      CLOUDFLARE_ORIGIN_URL: "http://127.0.0.1:8080"
+    volumes:
+      - ./.local-data:/config
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import httpx; httpx.get('http://127.0.0.1:8080/healthz', timeout=5).raise_for_status()"
+      interval: 20s
+      timeout: 8s
+      retries: 5
+      start_period: 20s
+    mem_limit: 2g
+    cpus: 2.0
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

@@ -8,6 +8,7 @@ Python monorepo，使用 [uv](https://docs.astral.sh/uv/) 管理。
 blacksmith/
 ├── apps/                      # Python 应用
 │   ├── howtocook/            # HowToCook 数据抓取工具
+│   ├── kiro-gateway/         # Kiro Gateway 与 Cloudflare Tunnel
 │   └── raster-recast/        # 本机图片文字精修工具
 ├── clis/                      # Rust CLI 工具
 │   └── hostctl/              # Hosts 文件管理工具（TUI）
@@ -39,6 +40,20 @@ uv run howtocook -vv categories     # DEBUG 级别
 ```
 
 ## 项目
+
+### Kiro Gateway
+
+通过 Kiro CLI 设备授权提供 OpenAI 兼容接口，并使用 Cloudflare Tunnel
+供 Cursor 访问；macOS 单文件版本仅依赖 `kiro-cli`，不要求 Docker、
+Python 或 `cloudflared` CLI。
+
+```bash
+cd apps/kiro-gateway
+./dist/kiro-gateway
+```
+
+详细说明见
+[`apps/kiro-gateway/LOCAL_DEPLOY.md`](apps/kiro-gateway/LOCAL_DEPLOY.md)。
 
 ### RasterRecast
 

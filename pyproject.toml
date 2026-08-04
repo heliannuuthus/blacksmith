@@ -17,6 +17,7 @@ dev = [
 
 [tool.uv.workspace]
 members = ["apps/*", "packages/*"]
+exclude = ["apps/kiro-gateway"]
 
 [tool.uv.sources]
 gh = { workspace = true }

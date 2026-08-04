@@ -1,0 +1,13 @@
+# Prod dependencies
+fastapi
+uvicorn[standard]
+httpx
+loguru
+python-dotenv
+tiktoken
+cloudflare==5.6.0
+
+# Testing dependencies
+pytest
+pytest-asyncio
+hypothesis

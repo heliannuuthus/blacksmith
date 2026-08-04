@@ -1,0 +1,582 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f8ff">
+  <title>Kiro Gateway · Control Center</title>
+  <link rel="stylesheet" href="/static/tailwind.css">
+</head>
+<body>
+  <div class="fixed inset-0 z-40 hidden overflow-y-auto bg-gateway-50/95 px-4 py-8 backdrop-blur-sm sm:px-6" id="bootstrapGate">
+    <main class="mx-auto flex min-h-full w-full max-w-3xl items-center">
+      <section class="panel w-full overflow-hidden" aria-labelledby="setupTitle">
+        <header class="border-b border-gateway-100 px-6 py-6 sm:px-8 sm:py-7">
+          <div class="flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+              <span class="grid size-10 place-items-center rounded-xl bg-gateway-600 font-mono text-sm font-bold text-white shadow-[0_8px_18px_rgba(37,99,235,0.22)]">K</span>
+              <div>
+                <div class="text-sm font-bold tracking-[-0.02em] text-ink-950">Kiro Gateway</div>
+                <div class="mt-0.5 font-mono text-[10px] uppercase tracking-[0.12em] text-ink-500">First-run connection</div>
+              </div>
+            </div>
+            <span class="status-pill" id="setupStatus">待连接</span>
+          </div>
+          <div class="mt-8 max-w-xl">
+            <p class="eyebrow" id="setupEyebrow">Two authorizations · One local gateway</p>
+            <h1 class="mt-3 text-balance text-3xl font-bold tracking-[-0.04em] text-ink-950 sm:text-4xl" id="setupTitle">完成两次授权，即刻连接。</h1>
+            <p class="mt-3 text-pretty text-sm leading-6 text-ink-500" id="setupDescription">API Key 由 Gateway 自动生成。Cloudflare 通过官方 SDK 配置，Kiro 通过设备授权连接。</p>
+          </div>
+        </header>
+
+        <div class="px-6 py-6 sm:px-8 sm:py-8">
+          <div class="relative mb-8 grid grid-cols-3">
+            <div class="absolute left-[16.66%] right-[16.66%] top-1.5 h-px bg-gateway-200"></div>
+            <div class="relative flex flex-col items-start gap-2">
+              <i class="route-dot" data-setup-point="vmess"></i>
+              <span class="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-500" data-egress-label>Direct</span>
+            </div>
+            <div class="relative flex flex-col items-center gap-2 text-center">
+              <i class="route-dot" data-setup-point="tunnel"></i>
+              <span class="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-500">Cloudflare</span>
+            </div>
+            <div class="relative flex flex-col items-end gap-2 text-right">
+              <i class="route-dot" data-setup-point="kiro"></i>
+              <span class="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-500">Kiro</span>
+            </div>
+          </div>
+
+          <form id="bootstrapForm">
+            <div id="proxySetup">
+              <label class="field-label" for="vmessUri">代理节点</label>
+              <input class="text-field" id="vmessUri" type="password" autocomplete="off" spellcheck="false" placeholder="vless://… 或 vmess://…" aria-describedby="setupHelp setupError">
+              <p class="mt-2 text-xs leading-5 text-ink-500" id="setupHelp">支持单条 VLESS / VMess 分享链接；仅 Kiro 与 AWS 认证流量使用该出口。</p>
+            </div>
+
+            <div class="mt-6 grid gap-3 sm:grid-cols-2">
+              <button class="action-primary" id="cloudflareButton" type="submit">
+                <span class="flex items-center gap-3">
+                  <span class="grid size-7 place-items-center rounded-lg bg-white/15 font-mono text-xs">01</span>
+                  <span id="cloudflareLabel">授权 Cloudflare</span>
+                </span>
+                <span aria-hidden="true">→</span>
+              </button>
+              <button class="action-secondary" id="kiroAuthorizeButton" type="button" disabled>
+                <span class="flex items-center gap-3">
+                  <span class="grid size-7 place-items-center rounded-lg bg-gateway-100 font-mono text-xs text-gateway-700">02</span>
+                  <span id="kiroAuthorizeLabel">授权 Kiro</span>
+                </span>
+                <span aria-hidden="true">↗</span>
+              </button>
+            </div>
+          </form>
+
+          <div class="mt-5 hidden rounded-xl border border-gateway-200 bg-gateway-50 p-4" id="setupAuthState" aria-live="polite">
+            <div class="flex items-center justify-between gap-4">
+              <span class="text-sm font-semibold text-ink-700">Kiro 设备授权</span>
+              <span class="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-gateway-600" id="setupAuthBadge">Starting</span>
+            </div>
+            <div class="mt-3 font-mono text-2xl font-bold tracking-[0.08em] text-gateway-700" id="setupDeviceCode"></div>
+            <div class="mt-2 text-sm leading-6 text-ink-500" id="setupAuthMessage">正在启动 Kiro CLI…</div>
+          </div>
+
+          <p class="mt-4 min-h-5 text-sm text-rose-600" id="setupError" role="alert"></p>
+          <div class="mt-2 hidden rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-800" id="securityWarning"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="fixed inset-0 z-30 hidden place-items-center bg-gateway-50/95 p-5 backdrop-blur-sm" id="keyGate">
+    <section class="panel w-full max-w-md p-7" aria-labelledby="keyTitle">
+      <p class="eyebrow">Protected control plane</p>
+      <h2 class="mt-3 text-2xl font-bold tracking-[-0.035em] text-ink-950" id="keyTitle">连接到 Gateway</h2>
+      <p class="mt-2 text-sm leading-6 text-ink-500">从已授权设备复制 Gateway API Key。密钥不会写入 URL 或服务日志。</p>
+      <form class="mt-6" id="keyForm">
+        <label class="sr-only" for="apiKey">Gateway API Key</label>
+        <input class="text-field" id="apiKey" type="password" autocomplete="current-password" placeholder="Gateway API Key">
+        <button class="action-primary mt-3" type="submit"><span>进入控制台</span><span aria-hidden="true">→</span></button>
+        <p class="mt-3 min-h-5 text-sm text-rose-600" id="keyError" role="alert"></p>
+      </form>
+    </section>
+  </div>
+
+  <div class="mx-auto w-full max-w-6xl px-4 pb-16 pt-5 sm:px-6 sm:pt-7 lg:px-8">
+    <header class="flex min-h-12 items-center justify-between gap-4">
+      <a class="flex items-center gap-3 text-ink-950 no-underline" href="/setup" aria-label="Kiro Gateway 首页">
+        <span class="grid size-9 place-items-center rounded-xl bg-gateway-600 font-mono text-sm font-bold text-white">K</span>
+        <div>
+          <div class="text-sm font-bold tracking-[-0.02em]">Kiro Gateway</div>
+          <div class="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-500">kiro-gateway · local</div>
+        </div>
+      </a>
+      <span class="status-pill" id="routeSummary">Checking</span>
+    </header>
+
+    <main>
+      <section class="grid items-end gap-8 pb-8 pt-14 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-16 lg:pb-10 lg:pt-24">
+        <div>
+          <p class="eyebrow">Account hot swap</p>
+          <h1 class="mt-4 max-w-3xl text-balance text-4xl font-bold leading-[1.05] tracking-[-0.05em] text-ink-950 sm:text-5xl lg:text-6xl">切换账号，<br class="hidden sm:block">不切换工作流。</h1>
+          <p class="mt-5 max-w-2xl text-pretty text-base leading-7 text-ink-500">新的 Kiro 用户确认后，Gateway 自动接管凭据并热重载。Cursor 的地址、API Key 和模型配置保持不变。</p>
+        </div>
+
+        <div class="rounded-2xl border border-gateway-200 bg-white p-5">
+          <div class="flex items-center justify-between">
+            <span class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">Live route</span>
+            <span class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-gateway-600" id="routeHostname">Local endpoint</span>
+          </div>
+          <div class="relative mt-5 grid grid-cols-4">
+            <div class="absolute left-[12.5%] right-[12.5%] top-1.5 h-px bg-gateway-200"></div>
+            <div class="relative flex flex-col items-start gap-2" data-component="vmess"><i class="route-dot"></i><span class="font-mono text-[10px] text-ink-500" data-egress-label>Direct</span></div>
+            <div class="relative flex flex-col items-center gap-2" data-component="kiro"><i class="route-dot"></i><span class="font-mono text-[10px] text-ink-500">Kiro</span></div>
+            <div class="relative flex flex-col items-center gap-2" data-component="gateway"><i class="route-dot"></i><span class="font-mono text-[10px] text-ink-500">Gateway</span></div>
+            <div class="relative flex flex-col items-end gap-2" data-component="tunnel"><i class="route-dot"></i><span class="font-mono text-[10px] text-ink-500">Tunnel</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel grid overflow-hidden lg:grid-cols-[minmax(0,1.45fr)_minmax(280px,.55fr)]">
+        <div class="p-6 sm:p-8 lg:p-9">
+          <p class="eyebrow">Current identity</p>
+          <div class="mt-5 flex items-center gap-4">
+            <div class="grid size-14 shrink-0 place-items-center rounded-2xl border border-gateway-200 bg-gateway-50 font-mono text-lg font-bold text-gateway-700" id="avatar">?</div>
+            <div class="min-w-0">
+              <div class="truncate text-xl font-bold tracking-[-0.025em] text-ink-950" id="currentUser">正在读取账号…</div>
+              <div class="mt-1 flex items-center gap-2 text-xs text-ink-500"><i class="size-1.5 rounded-full bg-route-live"></i><span id="identityState">读取当前实例磁盘…</span></div>
+            </div>
+          </div>
+
+          <div class="mt-7 grid gap-3 sm:grid-cols-2">
+            <button class="action-primary" id="switchButton" type="button"><span id="switchLabel">切换 Kiro 用户</span><span aria-hidden="true">↗</span></button>
+            <button class="action-secondary" id="copyKeyButton" type="button"><span id="copyKeyLabel">复制 Cursor API Key</span><span aria-hidden="true">⌘C</span></button>
+          </div>
+          <p class="mt-3 text-xs leading-5 text-ink-500">切换失败会自动恢复原账号；复制的 API Key 可直接用于 Cursor 的 OpenAI Base URL 配置。</p>
+
+          <div class="mt-6 hidden rounded-xl border border-gateway-200 bg-gateway-50 p-4" id="authState" aria-live="polite">
+            <div class="flex items-center justify-between gap-4">
+              <span class="text-sm font-semibold text-ink-700">在新窗口确认身份</span>
+              <span class="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-gateway-600" id="authBadge">Starting</span>
+            </div>
+            <div class="mt-3 font-mono text-2xl font-bold tracking-[0.08em] text-gateway-700" id="deviceCode"></div>
+            <div class="mt-2 text-sm leading-6 text-ink-500" id="authMessage">正在启动 Kiro CLI…</div>
+          </div>
+        </div>
+
+        <aside class="border-t border-gateway-100 bg-gateway-50/70 p-6 sm:p-8 lg:border-l lg:border-t-0">
+          <p class="eyebrow">Connection profile</p>
+          <dl class="mt-5 divide-y divide-gateway-100">
+            <div class="flex items-center justify-between gap-4 py-3 text-sm"><dt class="text-ink-500">Provider</dt><dd class="font-medium text-ink-700">IAM Identity Center</dd></div>
+            <div class="flex items-center justify-between gap-4 py-3 text-sm"><dt class="text-ink-500">SSO Region</dt><dd class="font-mono text-xs text-ink-700" id="ssoRegion">Not configured</dd></div>
+            <div class="flex items-center justify-between gap-4 py-3 text-sm"><dt class="text-ink-500">Runtime</dt><dd class="font-mono text-xs text-ink-700">Configured by gateway</dd></div>
+            <div class="flex items-center justify-between gap-4 py-3 text-sm"><dt class="text-ink-500">Storage</dt><dd class="font-mono text-xs text-ink-700">Instance disk</dd></div>
+            <div class="flex items-center justify-between gap-4 py-3 text-sm"><dt class="text-ink-500">Compute</dt><dd class="font-mono text-xs text-ink-700">2C · 4G</dd></div>
+          </dl>
+        </aside>
+      </section>
+
+      <section class="panel mt-6 overflow-hidden" aria-labelledby="trafficTitle">
+        <header class="flex items-end justify-between gap-4 border-b border-gateway-100 px-6 py-6 sm:px-8">
+          <div>
+            <p class="eyebrow">Gateway telemetry</p>
+            <h2 class="mt-2 text-xl font-bold tracking-[-0.025em] text-ink-950" id="trafficTitle">实时流量</h2>
+          </div>
+          <span class="status-pill is-live">Live</span>
+        </header>
+        <div class="grid grid-cols-2 divide-x divide-y divide-gateway-100 sm:grid-cols-3 lg:grid-cols-6">
+          <div class="p-5 sm:p-6">
+            <div class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">Requests</div>
+            <div class="mt-2 font-mono text-2xl font-bold tracking-[-0.035em] text-ink-950" id="trafficRequests">0</div>
+          </div>
+          <div class="p-5 sm:p-6">
+            <div class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">Active</div>
+            <div class="mt-2 font-mono text-2xl font-bold tracking-[-0.035em] text-gateway-700" id="trafficActive">0</div>
+          </div>
+          <div class="p-5 sm:p-6">
+            <div class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">Upstream</div>
+            <div class="mt-2 font-mono text-2xl font-bold tracking-[-0.035em] text-ink-950" id="trafficInbound">0 B</div>
+          </div>
+          <div class="p-5 sm:p-6">
+            <div class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">Downstream</div>
+            <div class="mt-2 font-mono text-2xl font-bold tracking-[-0.035em] text-ink-950" id="trafficOutbound">0 B</div>
+          </div>
+          <div class="p-5 sm:p-6">
+            <div class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">Errors</div>
+            <div class="mt-2 font-mono text-2xl font-bold tracking-[-0.035em] text-ink-950" id="trafficErrors">0</div>
+          </div>
+          <div class="p-5 sm:p-6">
+            <div class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">Uptime</div>
+            <div class="mt-2 font-mono text-2xl font-bold tracking-[-0.035em] text-ink-950" id="trafficUptime">0s</div>
+          </div>
+        </div>
+        <p class="border-t border-gateway-100 px-6 py-3 text-xs leading-5 text-ink-500 sm:px-8">只统计经 Gateway 转发的模型 API 流量，不记录请求内容；容器重启后计数归零。</p>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const bootstrapGate = document.querySelector("#bootstrapGate");
+    const bootstrapForm = document.querySelector("#bootstrapForm");
+    const proxySetup = document.querySelector("#proxySetup");
+    const vmessUri = document.querySelector("#vmessUri");
+    const setupEyebrow = document.querySelector("#setupEyebrow");
+    const setupDescription = document.querySelector("#setupDescription");
+    const cloudflareButton = document.querySelector("#cloudflareButton");
+    const cloudflareLabel = document.querySelector("#cloudflareLabel");
+    const kiroAuthorizeButton = document.querySelector("#kiroAuthorizeButton");
+    const kiroAuthorizeLabel = document.querySelector("#kiroAuthorizeLabel");
+    const setupStatus = document.querySelector("#setupStatus");
+    const setupError = document.querySelector("#setupError");
+    const securityWarning = document.querySelector("#securityWarning");
+    const setupAuthState = document.querySelector("#setupAuthState");
+    const setupAuthBadge = document.querySelector("#setupAuthBadge");
+    const setupDeviceCode = document.querySelector("#setupDeviceCode");
+    const setupAuthMessage = document.querySelector("#setupAuthMessage");
+    const gate = document.querySelector("#keyGate");
+    const keyForm = document.querySelector("#keyForm");
+    const keyInput = document.querySelector("#apiKey");
+    const keyError = document.querySelector("#keyError");
+    const switchButton = document.querySelector("#switchButton");
+    const switchLabel = document.querySelector("#switchLabel");
+    const copyKeyButton = document.querySelector("#copyKeyButton");
+    const copyKeyLabel = document.querySelector("#copyKeyLabel");
+    const currentUser = document.querySelector("#currentUser");
+    const avatar = document.querySelector("#avatar");
+    const identityState = document.querySelector("#identityState");
+    const authState = document.querySelector("#authState");
+    const authBadge = document.querySelector("#authBadge");
+    const deviceCode = document.querySelector("#deviceCode");
+    const authMessage = document.querySelector("#authMessage");
+    const routeSummary = document.querySelector("#routeSummary");
+    const routeHostname = document.querySelector("#routeHostname");
+    const ssoRegion = document.querySelector("#ssoRegion");
+    const trafficRequests = document.querySelector("#trafficRequests");
+    const trafficActive = document.querySelector("#trafficActive");
+    const trafficInbound = document.querySelector("#trafficInbound");
+    const trafficOutbound = document.querySelector("#trafficOutbound");
+    const trafficErrors = document.querySelector("#trafficErrors");
+    const trafficUptime = document.querySelector("#trafficUptime");
+    let openedLoginUrl = "";
+    let loginSettings = {
+      provider: "organization",
+      identity_provider: "",
+      region: "us-east-1"
+    };
+
+    function requestHeaders() {
+      const key = sessionStorage.getItem("gatewayKey") || "";
+      return key ? { "Authorization": `Bearer ${key}` } : {};
+    }
+
+    async function api(path, options = {}) {
+      const response = await fetch(path, {
+        ...options,
+        headers: { ...requestHeaders(), "Content-Type": "application/json", ...(options.headers || {}) }
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        const error = new Error(body.detail || `HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
+      return response.json();
+    }
+
+    async function publicApi(path, options = {}) {
+      const response = await fetch(path, {
+        ...options,
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) }
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        const error = new Error(body.detail || `HTTP ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
+      return response.json();
+    }
+
+    function updateSetupPoint(name, state) {
+      const point = document.querySelector(`[data-setup-point="${name}"]`);
+      point.className = `route-dot ${state.running ? "is-live" : state.ready ? "is-ready" : ""}`;
+    }
+
+    function updateAction(button, label, completeText, isComplete) {
+      if (!isComplete) return;
+      button.classList.remove("action-primary", "action-secondary");
+      button.classList.add("action-button", "action-complete");
+      button.disabled = true;
+      label.textContent = completeText;
+    }
+
+    function formatBytes(value) {
+      const bytes = Number(value) || 0;
+      if (bytes < 1024) return `${bytes} B`;
+      const units = ["KB", "MB", "GB", "TB"];
+      let size = bytes;
+      let unit = "B";
+      for (const candidate of units) {
+        size /= 1024;
+        unit = candidate;
+        if (size < 1024) break;
+      }
+      return `${size >= 10 ? size.toFixed(0) : size.toFixed(1)} ${unit}`;
+    }
+
+    function formatDuration(value) {
+      const seconds = Math.max(Number(value) || 0, 0);
+      if (seconds < 60) return `${Math.floor(seconds)}s`;
+      if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+      if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+      return `${Math.floor(seconds / 86400)}d`;
+    }
+
+    function configureEgress(proxyRequired) {
+      const mode = proxyRequired ? "Proxy" : "Direct";
+      document.querySelectorAll("[data-egress-label]").forEach(label => {
+        label.textContent = mode;
+      });
+      proxySetup.classList.toggle("hidden", !proxyRequired);
+      vmessUri.disabled = !proxyRequired;
+      vmessUri.required = proxyRequired;
+      if (!proxyRequired) {
+        setupEyebrow.textContent = "Two authorizations · No proxy required";
+        setupDescription.textContent = "本地直连模式已启用。Gateway 自动生成 API Key，并通过官方 SDK 配置 Cloudflare Tunnel。";
+      }
+    }
+
+    function render(data, popup = null) {
+      const components = data.components;
+      loginSettings = { ...loginSettings, ...(data.settings || {}) };
+      routeHostname.textContent = location.hostname || "Local endpoint";
+      ssoRegion.textContent = loginSettings.region || "Not configured";
+      configureEgress(data.egress_mode === "proxy");
+      let running = 0;
+      Object.entries(components).forEach(([name, state]) => {
+        const point = document.querySelector(`[data-component="${name}"] i`);
+        if (point) point.className = `route-dot ${state.running ? "is-live" : state.ready ? "is-ready" : ""}`;
+        if (state.running) running += 1;
+      });
+      routeSummary.textContent = running === 4 ? "All systems live" : `${running}/4 online`;
+      routeSummary.classList.toggle("is-live", running === 4);
+
+      updateSetupPoint("vmess", components.vmess);
+      updateSetupPoint("tunnel", components.tunnel);
+      updateSetupPoint("kiro", components.kiro);
+      if (components.vmess.ready) vmessUri.disabled = true;
+      updateAction(cloudflareButton, cloudflareLabel, "Cloudflare 已授权", components.tunnel.running);
+      kiroAuthorizeButton.disabled = !components.tunnel.running || ["starting", "waiting"].includes(data.login.status);
+      updateAction(kiroAuthorizeButton, kiroAuthorizeLabel, "Kiro 已授权", components.kiro.ready);
+
+      if (components.kiro.ready && components.tunnel.running) {
+        setupStatus.textContent = "连接完成";
+        setupStatus.classList.add("is-live");
+      } else if (components.tunnel.running) {
+        setupStatus.textContent = "等待 Kiro";
+      } else if (components.vmess.ready) {
+        setupStatus.textContent = "等待 Cloudflare";
+      }
+
+      const user = data.current_user || "尚未登录";
+      currentUser.textContent = user;
+      avatar.textContent = user === "尚未登录" ? "?" : user.slice(0, 1).toUpperCase();
+      identityState.textContent = components.kiro.ready ? "凭据位于当前实例磁盘" : "等待首次登录";
+
+      const login = data.login;
+      const active = ["starting", "waiting"].includes(login.status);
+      switchButton.disabled = active;
+      switchLabel.textContent = active ? "等待新用户确认…" : "切换 Kiro 用户";
+      if (login.status !== "idle") {
+        authState.classList.remove("hidden");
+        setupAuthState.classList.remove("hidden");
+      }
+      const badge = {
+        starting: "Starting",
+        waiting: "Awaiting approval",
+        success: "Connected",
+        error: "Restored"
+      }[login.status] || "Ready";
+      authBadge.textContent = badge;
+      setupAuthBadge.textContent = badge;
+      deviceCode.textContent = login.code || "";
+      setupDeviceCode.textContent = login.code || "";
+      const message = login.status === "success"
+        ? "授权完成，Gateway 正在接管新账号。"
+        : login.message || (active ? `正在通过${data.egress_mode === "proxy" ? "代理节点" : "本地直连"}启动 Kiro CLI…` : "");
+      authMessage.textContent = message;
+      setupAuthMessage.textContent = message;
+      if (login.url) {
+        const linkedMessage = login.status === "success"
+          ? "授权完成，Gateway 正在接管新账号。"
+          : `确认验证码以完成授权。`;
+        authMessage.innerHTML = `${linkedMessage} <a class="font-semibold text-gateway-700 underline underline-offset-4" href="${login.url}" target="_blank" rel="noopener">重新打开授权页</a>`;
+        setupAuthMessage.innerHTML = authMessage.innerHTML;
+        if (popup && openedLoginUrl !== login.url) {
+          popup.location.replace(login.url);
+          openedLoginUrl = login.url;
+        }
+      }
+
+      const traffic = data.traffic || {};
+      trafficRequests.textContent = String(traffic.total_requests || 0);
+      trafficActive.textContent = String(traffic.active_requests || 0);
+      trafficInbound.textContent = formatBytes(traffic.request_bytes);
+      trafficOutbound.textContent = formatBytes(traffic.response_bytes);
+      trafficErrors.textContent = String(traffic.error_responses || 0);
+      trafficUptime.textContent = formatDuration(traffic.uptime_seconds);
+    }
+
+    async function refresh(popup = null) {
+      const data = await api("/api/status");
+      render(data, popup);
+      return data;
+    }
+
+    function prepareLoginPopup() {
+      const popup = window.open("about:blank", "kiro-account-switch");
+      if (popup) {
+        popup.opener = null;
+        popup.document.title = "Kiro 登录准备中";
+        popup.document.body.style.cssText = "margin:0;background:#f4f8ff;color:#10213d;display:grid;place-items:center;height:100vh;font:16px system-ui";
+        popup.document.body.textContent = "正在准备 Kiro 设备授权…";
+      }
+      return popup;
+    }
+
+    async function startKiroAuthorization(fromSetup) {
+      openedLoginUrl = "";
+      const popup = prepareLoginPopup();
+      const button = fromSetup ? kiroAuthorizeButton : switchButton;
+      const label = fromSetup ? kiroAuthorizeLabel : switchLabel;
+      button.disabled = true;
+      label.textContent = "正在启动 Kiro…";
+      setupError.textContent = "";
+      try {
+        await api("/api/login/start", {
+          method: "POST",
+          body: JSON.stringify({
+            provider: loginSettings.provider || "organization",
+            identity_provider: loginSettings.identity_provider || "",
+            region: loginSettings.region || ""
+          })
+        });
+        for (let attempt = 0; attempt < 900; attempt += 1) {
+          const data = await refresh(popup);
+          if (["success", "error"].includes(data.login.status)) {
+            if (data.login.status === "success" && fromSetup) {
+              await new Promise(resolve => setTimeout(resolve, 700));
+              bootstrapGate.classList.add("hidden");
+              bootstrapGate.classList.remove("block");
+            }
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+      } catch (error) {
+        if (popup) popup.close();
+        setupError.textContent = error.message;
+        label.textContent = fromSetup ? "授权 Kiro" : "切换 Kiro 用户";
+        button.disabled = false;
+      }
+    }
+
+    bootstrapForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      cloudflareButton.disabled = true;
+      cloudflareLabel.textContent = "正在初始化…";
+      setupError.textContent = "";
+      try {
+        if (!sessionStorage.getItem("gatewayKey")) {
+          const bootstrap = await publicApi("/api/bootstrap", {
+            method: "POST",
+            body: JSON.stringify({ vmess_uri: vmessUri.disabled ? "" : vmessUri.value.trim() })
+          });
+          sessionStorage.setItem("gatewayKey", bootstrap.api_key);
+        }
+        cloudflareLabel.textContent = "正在启动 Tunnel…";
+        await api("/api/cloudflare/authorize", { method: "POST", body: "{}" });
+        await refresh();
+        kiroAuthorizeButton.focus();
+      } catch (error) {
+        setupError.textContent = error.message;
+        cloudflareButton.disabled = false;
+        cloudflareLabel.textContent = "授权 Cloudflare";
+      }
+    });
+
+    kiroAuthorizeButton.addEventListener("click", () => startKiroAuthorization(true));
+    switchButton.addEventListener("click", () => startKiroAuthorization(false));
+
+    copyKeyButton.addEventListener("click", async () => {
+      copyKeyButton.disabled = true;
+      try {
+        const data = await api("/api/gateway-key");
+        await navigator.clipboard.writeText(data.api_key);
+        copyKeyLabel.textContent = "已复制";
+        setTimeout(() => { copyKeyLabel.textContent = "复制 Cursor API Key"; }, 1800);
+      } catch (error) {
+        copyKeyLabel.textContent = "复制失败";
+      } finally {
+        copyKeyButton.disabled = false;
+      }
+    });
+
+    keyForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      sessionStorage.setItem("gatewayKey", keyInput.value);
+      try {
+        const data = await refresh();
+        keyError.textContent = "";
+        gate.classList.add("hidden");
+        gate.classList.remove("grid");
+        if (!data.components.kiro.ready || !data.components.tunnel.running) {
+          bootstrapGate.classList.remove("hidden");
+        }
+      } catch (error) {
+        sessionStorage.removeItem("gatewayKey");
+        keyError.textContent = "API Key 不正确，请重试。";
+      }
+    });
+
+    async function initialize() {
+      try {
+        const bootstrap = await publicApi("/api/bootstrap/status");
+        configureEgress(bootstrap.proxy_required);
+        if (!bootstrap.configured) {
+          bootstrapGate.classList.remove("hidden");
+          return;
+        }
+        try {
+          const data = await refresh();
+          if (!data.components.kiro.ready || !data.components.tunnel.running) {
+            bootstrapGate.classList.remove("hidden");
+          }
+        } catch (error) {
+          if (error.status === 401) {
+            gate.classList.remove("hidden");
+            gate.classList.add("grid");
+          } else {
+            throw error;
+          }
+        }
+      } catch (error) {
+        gate.classList.remove("hidden");
+        gate.classList.add("grid");
+        keyError.textContent = "无法读取 Gateway 状态，请刷新页面。";
+      }
+
+      if (location.protocol !== "https:" && !["127.0.0.1", "localhost"].includes(location.hostname)) {
+        const secureUrl = `https://${location.host}/setup`;
+        securityWarning.classList.remove("hidden");
+        securityWarning.innerHTML = `当前是 HTTP，不能安全提交代理节点。请改用 <a class="font-semibold underline" href="${secureUrl}">${secureUrl}</a>`;
+        cloudflareButton.disabled = true;
+      }
+    }
+
+    setInterval(() => {
+      if (sessionStorage.getItem("gatewayKey")) refresh().catch(() => {});
+    }, 2500);
+    initialize();
+  </script>
+</body>
+</html>

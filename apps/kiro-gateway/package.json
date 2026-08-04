@@ -1,0 +1,11 @@
+{
+  "name": "kiro-gateway-console",
+  "private": true,
+  "scripts": {
+    "build:css": "tailwindcss -i gateway_control/static/tailwind.input.css -o gateway_control/static/tailwind.css --minify"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.1.11",
+    "tailwindcss": "4.1.11"
+  }
+}
