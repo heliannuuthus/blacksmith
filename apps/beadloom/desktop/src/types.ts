@@ -26,6 +26,13 @@ export interface Capabilities {
   palettes: PaletteInfo[];
 }
 
+export interface InspectResult {
+  source_path: string;
+  source_width: number;
+  source_height: number;
+  source_data_url: string;
+}
+
 export interface ConversionSettings {
   pixel_size: number;
   max_colors: number;

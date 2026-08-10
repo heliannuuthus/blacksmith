@@ -13,6 +13,7 @@ import type {
 interface InspectorProps {
   busy: boolean;
   capabilities?: Capabilities;
+  pending: boolean;
   preview?: PreviewResult;
   settings: ConversionSettings;
   tab: InspectorTab;
@@ -74,6 +75,7 @@ const cm = (value?: number) => value === undefined ? "—" : `${(value / 10).toF
 export function Inspector({
   busy,
   capabilities,
+  pending,
   preview,
   settings,
   tab,
@@ -93,7 +95,13 @@ export function Inspector({
       <div className="measure-hero">
         <span>1 颗拼豆</span>
         <strong>{settings.pixel_size} × {settings.pixel_size}<small> px</small></strong>
-        <p>{preview ? `${preview.grid_width} × ${preview.grid_height} 格` : "等待照片"}</p>
+        <p>
+          {pending
+            ? "配置待处理"
+            : preview
+              ? `${preview.grid_width} × ${preview.grid_height} 格`
+              : "等待照片"}
+        </p>
       </div>
       <SettingRow
         label="每颗对应像素"
@@ -268,7 +276,7 @@ export function Inspector({
         {!preview?.numbered_pattern_available && preview && (
           <div className="export-warning">当前网格的编号 PNG 过大，将保留像素图、CSV 和 JSON。</div>
         )}
-        <Button block size="lg" disabled={!preview || busy} onClick={onExport}>
+        <Button block size="lg" disabled={!preview || busy || pending} onClick={onExport}>
           <FileDown data-icon="inline-start" /> 选择目录并导出
         </Button>
       </div>

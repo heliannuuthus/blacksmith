@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@heliannuuthus/ui/button";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, Hammer, History, Save, WandSparkles } from "lucide-react";
+import { FolderOpen, Hammer, History, Play, Save, WandSparkles } from "lucide-react";
 import { CanvasStage } from "./components/CanvasStage";
 import { Inspector } from "./components/Inspector";
 import { ProjectRail } from "./components/ProjectRail";
@@ -12,6 +12,7 @@ import type {
   ExportResult,
   HistoryEntry,
   HistoryResult,
+  InspectResult,
   InspectorTab,
   PreviewResult,
   ViewMode,
@@ -40,6 +41,7 @@ export function App() {
   const [sourcePath, setSourcePath] = useState<string>();
   const [sourcePreview, setSourcePreview] = useState<string>();
   const [preview, setPreview] = useState<PreviewResult>();
+  const [processedRequestKey, setProcessedRequestKey] = useState<string>();
   const [settings, setSettings] = useState(initialSettings);
   const [view, setView] = useState<ViewMode>("pixel");
   const [tab, setTab] = useState<InspectorTab>("size");
@@ -47,7 +49,6 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("正在连接本地图像引擎…");
   const [error, setError] = useState<string>();
-  const requestSerial = useRef(0);
 
   const workerSettings = useMemo(
     () => ({
@@ -56,6 +57,11 @@ export function App() {
     }),
     [settings],
   );
+  const requestKey = useMemo(
+    () => JSON.stringify({ sourcePath, ...workerSettings }),
+    [sourcePath, workerSettings],
+  );
+  const hasPendingChanges = Boolean(sourcePath) && requestKey !== processedRequestKey;
 
   const loadHistory = useCallback(async () => {
     const result = await workerCall<HistoryResult>({ action: "history", limit: 30 });
@@ -85,6 +91,32 @@ export function App() {
       });
   }, []);
 
+  const loadPhoto = useCallback(async (path: string) => {
+    setBusy(true);
+    setError(undefined);
+    setStatus("正在读取照片…");
+    setSourcePath(path);
+    setSourcePreview(undefined);
+    setPreview(undefined);
+    setProcessedRequestKey(undefined);
+    setView("original");
+    setZoom(100);
+    try {
+      const result = await workerCall<InspectResult>({
+        action: "inspect",
+        source_path: path,
+      });
+      setSourcePreview(result.source_data_url);
+      setStatus(`${result.source_width} × ${result.source_height} px · 调整配置后点击开始处理`);
+    } catch (reason) {
+      setSourcePath(undefined);
+      setError(errorMessage(reason));
+      setStatus("照片读取失败");
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   const choosePhoto = useCallback(async () => {
     const selected = await open({
       multiple: false,
@@ -92,12 +124,9 @@ export function App() {
       filters: [{ name: "照片", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"] }],
     });
     if (typeof selected === "string") {
-      setSourcePath(selected);
-      setView("pixel");
-      setZoom(100);
-      setError(undefined);
+      await loadPhoto(selected);
     }
-  }, []);
+  }, [loadPhoto]);
 
   const choosePalette = useCallback(async () => {
     const selected = await open({
@@ -107,12 +136,37 @@ export function App() {
     });
     if (typeof selected === "string") {
       setSettings((current) => ({ ...current, palette_path: selected }));
-      setStatus("已载入自定义色板");
+      setStatus("已载入自定义色板 · 点击开始处理以应用");
     }
   }, []);
 
+  const processPattern = useCallback(async () => {
+    if (!sourcePath || busy) return;
+    const submittedKey = requestKey;
+    setBusy(true);
+    setError(undefined);
+    setStatus("正在处理当前配置…");
+    try {
+      const result = await workerCall<PreviewResult>({
+        action: "preview",
+        source_path: sourcePath,
+        ...workerSettings,
+      });
+      setPreview(result);
+      setSourcePreview(result.source_data_url);
+      setProcessedRequestKey(submittedKey);
+      setView("pixel");
+      setStatus(`${result.grid_width} × ${result.grid_height} · ${result.bead_count.toLocaleString()} 颗 · ${result.backend.toUpperCase()}`);
+    } catch (reason) {
+      setError(errorMessage(reason));
+      setStatus("处理失败");
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, requestKey, sourcePath, workerSettings]);
+
   const exportPattern = useCallback(async () => {
-    if (!sourcePath || !preview) return;
+    if (!sourcePath || !preview || hasPendingChanges) return;
     const outputDir = await open({ multiple: false, directory: true });
     if (typeof outputDir !== "string") return;
     setBusy(true);
@@ -134,35 +188,7 @@ export function App() {
     } finally {
       setBusy(false);
     }
-  }, [loadHistory, preview, sourcePath, workerSettings]);
-
-  useEffect(() => {
-    if (!sourcePath) return;
-    const serial = ++requestSerial.current;
-    const timer = window.setTimeout(async () => {
-      setBusy(true);
-      setError(undefined);
-      setStatus("正在更新预览…");
-      try {
-        const result = await workerCall<PreviewResult>({
-          action: "preview",
-          source_path: sourcePath,
-          ...workerSettings,
-        });
-        if (serial !== requestSerial.current) return;
-        setPreview(result);
-        setSourcePreview(result.source_data_url);
-        setStatus(`${result.grid_width} × ${result.grid_height} · ${result.bead_count.toLocaleString()} 颗 · ${result.backend.toUpperCase()}`);
-      } catch (reason) {
-        if (serial !== requestSerial.current) return;
-        setError(errorMessage(reason));
-        setStatus("预览生成失败");
-      } finally {
-        if (serial === requestSerial.current) setBusy(false);
-      }
-    }, 320);
-    return () => window.clearTimeout(timer);
-  }, [sourcePath, workerSettings]);
+  }, [hasPendingChanges, loadHistory, preview, sourcePath, workerSettings]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -175,18 +201,22 @@ export function App() {
         event.preventDefault();
         void exportPattern();
       }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void processPattern();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [choosePhoto, exportPattern]);
+  }, [choosePhoto, exportPattern, processPattern]);
 
   const openHistoryEntry = (entry: HistoryEntry) => {
-    setSourcePath(entry.source_path);
-    setView("pixel");
+    void loadPhoto(entry.source_path);
   };
 
   const changeSettings = (patch: Partial<ConversionSettings>) => {
     setSettings((current) => ({ ...current, ...patch }));
+    if (sourcePath) setStatus("配置已修改 · 点击开始处理以应用");
   };
 
   return (
@@ -210,7 +240,17 @@ export function App() {
           <Button variant="outline" onClick={choosePhoto}>
             <FolderOpen data-icon="inline-start" /> 打开照片
           </Button>
-          <Button disabled={!preview || busy} onClick={exportPattern}>
+          <Button
+            disabled={!sourcePath || busy || !hasPendingChanges}
+            onClick={processPattern}
+          >
+            <Play data-icon="inline-start" />
+            {busy ? "处理中…" : hasPendingChanges ? "开始处理" : "已处理"}
+          </Button>
+          <Button
+            disabled={!preview || busy || hasPendingChanges}
+            onClick={exportPattern}
+          >
             <Save data-icon="inline-start" /> 导出图纸
           </Button>
         </div>
@@ -235,17 +275,20 @@ export function App() {
         />
         <CanvasStage
           busy={busy}
+          pending={hasPendingChanges}
           preview={preview}
           sourcePreview={sourcePreview}
           view={view}
           zoom={zoom}
           onOpen={choosePhoto}
+          onProcess={processPattern}
           onViewChange={setView}
           onZoomChange={setZoom}
         />
         <Inspector
           busy={busy}
           capabilities={capabilities}
+          pending={hasPendingChanges}
           preview={preview}
           settings={settings}
           tab={tab}
@@ -257,12 +300,13 @@ export function App() {
       </div>
 
       <footer className="statusbar">
-        <span><i /> {busy ? "处理中" : "就绪"}</span>
+        <span><i /> {busy ? "处理中" : hasPendingChanges ? "配置待处理" : "就绪"}</span>
         <span>画布 {preview ? `${preview.grid_width} × ${preview.grid_height}` : "—"}</span>
         <span>实际 {preview ? `${preview.bead_count.toLocaleString()} 颗` : "—"}</span>
         <span>后端 {preview?.backend.toUpperCase() ?? settings.backend.toUpperCase()}</span>
         <span className="status-spacer" />
         <span>Ctrl O 打开</span>
+        <span>Ctrl Enter 处理</span>
         <span>Ctrl S 导出</span>
       </footer>
     </div>

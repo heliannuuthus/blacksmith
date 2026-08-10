@@ -524,7 +524,8 @@ button {
   background-size: 12px 12px;
 }
 
-.empty-canvas {
+.empty-canvas,
+.pending-canvas {
   position: relative;
   z-index: 1;
   display: grid;
@@ -534,6 +535,9 @@ button {
   border: 1px dashed #aac2de;
   background: rgb(255 255 255 / 84%);
   color: #627b98;
+}
+
+.empty-canvas {
   cursor: pointer;
 }
 
@@ -541,13 +545,24 @@ button {
   border-color: #4388e6;
 }
 
-.empty-canvas strong {
+.empty-canvas strong,
+.pending-canvas strong {
   color: #16375f;
   font-size: 16px;
 }
 
-.empty-canvas > span:last-child {
+.empty-canvas > span:last-child,
+.pending-canvas > span:nth-child(3) {
   font-size: 11px;
+}
+
+.pending-canvas {
+  min-width: min(420px, calc(100vw - 760px));
+  border-style: solid;
+}
+
+.pending-canvas button {
+  margin-top: 12px;
 }
 
 .empty-mark {
@@ -559,6 +574,35 @@ button {
   background: #e2eefc;
   color: #1769e0;
   box-shadow: 6px 6px 0 #c3d9f4;
+}
+
+.pending-config-overlay {
+  position: absolute;
+  right: 22px;
+  bottom: 22px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 12px 13px 12px 15px;
+  border: 1px solid #9fc0e8;
+  background: rgb(255 255 255 / 96%);
+  box-shadow: 0 16px 34px rgb(49 82 124 / 18%);
+}
+
+.pending-config-overlay > span {
+  display: grid;
+  gap: 2px;
+}
+
+.pending-config-overlay strong {
+  color: #17365f;
+  font-size: 11px;
+}
+
+.pending-config-overlay small {
+  color: #6b819b;
+  font-size: 9px;
 }
 
 .processing-overlay {
